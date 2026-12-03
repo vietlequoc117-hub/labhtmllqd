@@ -87,10 +87,29 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const preRef = useRef<HTMLPreElement>(null);
   const lineNumbersRef = useRef<HTMLDivElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const popupListRef = useRef<HTMLDivElement>(null);
   const [copied, setCopied] = useState(false);
   const [legendManualToggle, setLegendManualToggle] = useState<boolean | null>(null);
   const showLegendBar = legendManualToggle !== null ? legendManualToggle : !isCompactHeight && !isMobile;
+
+  // Exact integer line height & identical font metrics for <pre>, <textarea>, and line numbers
+  const lineHeightPx = Math.round(fontSize * 1.6);
+  const editorFontFamily =
+    `'Fira Code', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace`;
+  const sharedCodeStyle: React.CSSProperties = {
+    fontSize: `${fontSize}px`,
+    fontFamily: editorFontFamily,
+    fontWeight: 400,
+    fontStyle: 'normal',
+    lineHeight: `${lineHeightPx}px`,
+    letterSpacing: '0px',
+    wordSpacing: 'normal',
+    tabSize: 2,
+    fontVariantLigatures: 'none',
+    fontFeatureSettings: '"liga" 0, "calt" 0',
+    padding: '14px 32px 32px 14px',
+  };
 
   // Track which line is currently being actively typed (before pressing Enter)
   const [localEditingLine, setLocalEditingLine] = useState<number | null>(null);
@@ -181,23 +200,36 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     }
   }, [currentCode, activeTab, editorTheme]);
 
-  // Synchronize scroll between textarea, pre highlight layer, and line numbers
-  const handleScroll = () => {
-    if (textareaRef.current) {
-      const { scrollTop, scrollLeft } = textareaRef.current;
-      if (preRef.current) {
-        preRef.current.scrollTop = scrollTop;
-        preRef.current.scrollLeft = scrollLeft;
-      }
-      if (lineNumbersRef.current) {
-        lineNumbersRef.current.scrollTop = scrollTop;
-      }
+  // Keep caret scrolled into view inside the unified scroll container during keyboard navigation/editing
+  const ensureCaretVisible = (value: string, cursorPos: number) => {
+    const scroller = scrollContainerRef.current;
+    if (!scroller) return;
+    const before = value.slice(0, cursorPos);
+    const linesBefore = before.split('\n');
+    const lineIdx = linesBefore.length - 1;
+    const colIdx = linesBefore[linesBefore.length - 1].length;
+
+    const paddingTop = 14;
+    const paddingLeft = 14;
+    const gutterWidth = lineNumbersRef.current?.offsetWidth || 48;
+    const charWidthPx = fontSize * 0.6;
+
+    const caretTop = paddingTop + lineIdx * lineHeightPx;
+    const caretBottom = caretTop + lineHeightPx;
+    const caretLeft = gutterWidth + paddingLeft + colIdx * charWidthPx;
+
+    if (caretTop < scroller.scrollTop + 8) {
+      scroller.scrollTop = Math.max(0, caretTop - 16);
+    } else if (caretBottom > scroller.scrollTop + scroller.clientHeight - 16) {
+      scroller.scrollTop = caretBottom - scroller.clientHeight + 24;
+    }
+
+    if (caretLeft < scroller.scrollLeft + gutterWidth + 8) {
+      scroller.scrollLeft = Math.max(0, caretLeft - gutterWidth - 24);
+    } else if (caretLeft > scroller.scrollLeft + scroller.clientWidth - 24) {
+      scroller.scrollLeft = caretLeft - scroller.clientWidth + 48;
     }
   };
-
-  useEffect(() => {
-    handleScroll();
-  }, [currentCode, fontSize]);
 
   // Apply chosen autocomplete suggestion into editor
   const applyCompletion = (item: CompletionItem) => {
@@ -225,6 +257,7 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     updateEditingLine(newLineNum);
     setAutocompleteCtx(null);
     setSelectedIndex(0);
+    requestAnimationFrame(() => ensureCaretVisible(newValue, newCursorPos));
   };
 
   // Update autocomplete suggestions and caret popup coordinates on input change
@@ -234,27 +267,34 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     const curLineNum = newVal.slice(0, cursorPos).split('\n').length;
     updateEditingLine(curLineNum);
     setCode(newVal);
+    requestAnimationFrame(() => ensureCaretVisible(newVal, cursorPos));
 
     const ctx = getAutocompleteSuggestions(newVal, cursorPos, activeTab);
     if (ctx && ctx.items.length > 0) {
+      const scroller = scrollContainerRef.current;
+      const scrollTop = scroller?.scrollTop || 0;
+      const scrollLeft = scroller?.scrollLeft || 0;
+      const clientHeight = scroller?.clientHeight || 400;
+      const clientWidth = scroller?.clientWidth || 400;
+      const gutterWidth = lineNumbersRef.current?.offsetWidth || 48;
+
       const textBeforeTrigger = newVal.slice(0, ctx.replaceStart);
       const linesBefore = textBeforeTrigger.split('\n');
       const lineIdx = linesBefore.length - 1;
       const colIdx = linesBefore[linesBefore.length - 1].length;
 
-      const lineHeightPx = fontSize * 1.6;
       const charWidthPx = fontSize * 0.6;
-      const paddingPx = 14; // p-3.5
+      const paddingPx = 14;
 
-      const rawTop = paddingPx + (lineIdx + 1) * lineHeightPx - e.target.scrollTop + 2;
-      const rawLeft = paddingPx + colIdx * charWidthPx - e.target.scrollLeft;
+      const rawTop = paddingPx + (lineIdx + 1) * lineHeightPx - scrollTop + 2;
+      const rawLeft = gutterWidth + paddingPx + colIdx * charWidthPx - scrollLeft;
 
-      const maxTop = Math.max(24, (e.target.clientHeight || 400) - 230);
-      const maxLeft = Math.max(14, (e.target.clientWidth || 400) - 210);
+      const maxTop = Math.max(24, clientHeight - 230);
+      const maxLeft = Math.max(gutterWidth + 8, clientWidth - 210);
 
       setCaretCoords({
-        top: Math.max(20, Math.min(rawTop, maxTop)),
-        left: Math.max(10, Math.min(rawLeft, maxLeft)),
+        top: Math.max(24, Math.min(rawTop, maxTop)),
+        left: Math.max(gutterWidth + 8, Math.min(rawLeft, maxLeft)),
       });
       setAutocompleteCtx(ctx);
       setSelectedIndex(0);
@@ -515,8 +555,10 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
     textareaRef.current.focus();
     const lineLength = lineTexts[lineNumber - 1]?.length || 0;
     textareaRef.current.setSelectionRange(charPos, charPos + lineLength);
-    const approxScroll = (lineNumber - 3) * (fontSize * 1.6);
-    textareaRef.current.scrollTop = Math.max(0, approxScroll);
+    if (scrollContainerRef.current) {
+      const targetScroll = Math.max(0, (lineNumber - 3) * lineHeightPx);
+      scrollContainerRef.current.scrollTop = targetScroll;
+    }
   };
 
   // Simple auto format HTML indent
@@ -816,132 +858,144 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       </div>
       )}
 
-      {/* Editor Body with Line Numbers, Error Badges & Dual-Layer Syntax Highlighting */}
+      {/* Editor Body: Single Unified Scroll Container guaranteeing 1:1 <pre>/<textarea>/gutter alignment */}
       <div
-        className={`flex-1 flex overflow-hidden relative ${
+        className={`flex-1 relative overflow-hidden ${
           editorTheme === 'monokai' ? 'bg-[#272822]' : 'bg-white'
         }`}
       >
-        {/* Line Numbers Column with Real-time Error Markers */}
         <div
-          ref={lineNumbersRef}
-          className={`w-10 sm:w-12 py-3.5 font-mono select-none overflow-hidden shrink-0 border-r leading-relaxed ${
-            editorTheme === 'monokai'
-              ? 'bg-[#1e1f1c] text-[#75715e] border-[#3e3d32]'
-              : 'bg-slate-50 text-slate-400 border-slate-200'
-          }`}
-          style={{
-            fontSize: `${fontSize}px`,
-            fontFamily:
-              'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
-            lineHeight: '1.6',
-          }}
+          ref={scrollContainerRef}
+          className="w-full h-full overflow-auto relative"
         >
-          {Array.from({ length: lineCount }).map((_, i) => {
-            const lineNum = i + 1;
-            const lineErrors = diagnosticsByLine.get(lineNum);
-            const hasError = lineErrors && lineErrors.some((e) => e.severity === 'error');
-            const hasWarning = lineErrors && lineErrors.some((e) => e.severity === 'warning');
+          <div className="flex min-w-full min-h-full w-max items-stretch">
+            {/* Sticky Left Line Numbers Column */}
+            <div
+              ref={lineNumbersRef}
+              className={`sticky left-0 z-10 w-10 sm:w-12 font-mono select-none shrink-0 border-r ${
+                editorTheme === 'monokai'
+                  ? 'bg-[#1e1f1c] text-[#75715e] border-[#3e3d32]'
+                  : 'bg-slate-50 text-slate-400 border-slate-200'
+              }`}
+              style={{
+                paddingTop: '14px',
+                paddingBottom: '32px',
+                fontSize: `${fontSize}px`,
+                fontFamily: editorFontFamily,
+                lineHeight: `${lineHeightPx}px`,
+              }}
+            >
+              {Array.from({ length: lineCount }).map((_, i) => {
+                const lineNum = i + 1;
+                const lineErrors = diagnosticsByLine.get(lineNum);
+                const hasError = lineErrors && lineErrors.some((e) => e.severity === 'error');
+                const hasWarning = lineErrors && lineErrors.some((e) => e.severity === 'warning');
 
-            return (
-              <div
-                key={i}
-                onClick={() => lineErrors && handleJumpToLine(lineNum)}
-                className={`leading-relaxed flex items-center justify-end pr-2.5 gap-1.5 transition ${
-                  lineErrors ? 'cursor-pointer font-bold' : ''
-                } ${
-                  hasError
-                    ? 'text-rose-500 bg-rose-500/10'
-                    : hasWarning
-                    ? 'text-amber-500 bg-amber-500/10'
-                    : ''
-                }`}
-                style={{ lineHeight: '1.6' }}
-                title={
-                  lineErrors
-                    ? `Dòng ${lineNum}: ${lineErrors.map((e) => e.message).join(' | ')}`
-                    : undefined
+                return (
+                  <div
+                    key={i}
+                    onClick={() => lineErrors && handleJumpToLine(lineNum)}
+                    className={`flex items-center justify-end pr-2 sm:pr-2.5 gap-1 transition ${
+                      lineErrors ? 'cursor-pointer font-bold' : ''
+                    } ${
+                      hasError
+                        ? 'text-rose-500 bg-rose-500/10'
+                        : hasWarning
+                        ? 'text-amber-500 bg-amber-500/10'
+                        : ''
+                    }`}
+                    style={{ height: `${lineHeightPx}px`, lineHeight: `${lineHeightPx}px` }}
+                    title={
+                      lineErrors
+                        ? `Dòng ${lineNum}: ${lineErrors.map((e) => e.message).join(' | ')}`
+                        : undefined
+                    }
+                  >
+                    {hasError ? (
+                      <span className="w-1.5 h-1.5 rounded-full bg-rose-500 inline-block shrink-0"></span>
+                    ) : hasWarning ? (
+                      <span className="w-1.5 h-1.5 rounded-full bg-amber-500 inline-block shrink-0"></span>
+                    ) : null}
+                    <span className="tabular-nums">{lineNum}</span>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Unified Code Canvas: <pre> sizes canvas in flow; <textarea> overlays inset-0 with overflow-hidden */}
+            <div className="relative flex-1 min-w-0 min-h-full">
+              {/* Syntax Highlighted Layer (color-only spans, identical metrics to textarea) */}
+              <pre
+                ref={preRef}
+                aria-hidden="true"
+                className="relative m-0 min-w-full min-h-full font-mono pointer-events-none whitespace-pre select-none border-0 box-border"
+                style={sharedCodeStyle}
+                dangerouslySetInnerHTML={{ __html: highlightedHtml }}
+              />
+
+              {/* Transparent Input Textarea (shares exact 0,0 origin and size with <pre>) */}
+              <textarea
+                ref={textareaRef}
+                value={currentCode}
+                wrap="off"
+                onChange={handleTextareaChange}
+                onKeyDown={handleKeyDown}
+                onKeyUp={(e) => {
+                  if (
+                    e.key === 'ArrowUp' ||
+                    e.key === 'ArrowDown' ||
+                    e.key === 'ArrowLeft' ||
+                    e.key === 'ArrowRight' ||
+                    e.key === 'Home' ||
+                    e.key === 'End' ||
+                    e.key === 'PageUp' ||
+                    e.key === 'PageDown'
+                  ) {
+                    ensureCaretVisible(e.currentTarget.value, e.currentTarget.selectionStart);
+                  }
+                }}
+                onClick={(e) => {
+                  setAutocompleteCtx(null);
+                  const target = e.currentTarget;
+                  const clickedLine = target.value.slice(0, target.selectionStart).split('\n').length;
+                  if (activeEditingLine !== null && clickedLine !== activeEditingLine) {
+                    updateEditingLine(null);
+                  }
+                }}
+                onBlur={() =>
+                  setTimeout(() => {
+                    setAutocompleteCtx(null);
+                    updateEditingLine(null);
+                  }, 150)
                 }
-              >
-                {/* Warning / Error Indicator Icon */}
-                {hasError ? (
-                  <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping inline-block shrink-0"></span>
-                ) : hasWarning ? (
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 inline-block shrink-0"></span>
-                ) : null}
-                <span>{lineNum}</span>
-              </div>
-            );
-          })}
+                spellCheck={false}
+                autoCapitalize="none"
+                autoComplete="off"
+                autoCorrect="off"
+                className="absolute inset-0 w-full h-full m-0 font-mono resize-none focus:outline-none focus:ring-0 bg-transparent text-transparent selection:bg-blue-500/30 selection:text-transparent select-text overflow-hidden whitespace-pre border-0 box-border"
+                style={{
+                  ...sharedCodeStyle,
+                  caretColor: editorTheme === 'monokai' ? '#38bdf8' : '#2563eb',
+                }}
+                placeholder={
+                  activeTab === 'html'
+                    ? '<!-- Nhập mã HTML tại đây... -->'
+                    : '/* Nhập quy tắc CSS tại đây... */'
+                }
+              />
+            </div>
+          </div>
         </div>
 
-        {/* Code Canvas Container: Pre (syntax highlight) + Textarea (interactive input) */}
-        <div className="relative flex-1 h-full overflow-hidden">
-          {/* Syntax Highlighted Layer (rendered HTML) */}
-          <pre
-            ref={preRef}
-            aria-hidden="true"
-            className="absolute inset-0 w-full h-full m-0 p-3.5 font-mono overflow-hidden pointer-events-none whitespace-pre select-none border-0 box-border"
+        {/* INTELLISENSE AUTOCOMPLETE DROPDOWN POPUP (Positioned relative to visible editor viewport) */}
+        {autocompleteCtx && autocompleteCtx.items.length > 0 && (
+          <div
             style={{
-              fontSize: `${fontSize}px`,
-              fontFamily:
-                'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
-              lineHeight: '1.6',
-              tabSize: 2,
+              top: `${caretCoords.top}px`,
+              left: `min(${caretCoords.left}px, calc(100% - 190px))`,
             }}
-            dangerouslySetInnerHTML={{ __html: highlightedHtml }}
-          />
-
-          {/* Transparent Input Textarea */}
-          <textarea
-            ref={textareaRef}
-            value={currentCode}
-            onChange={handleTextareaChange}
-            onScroll={handleScroll}
-            onKeyDown={handleKeyDown}
-            onClick={(e) => {
-              setAutocompleteCtx(null);
-              const target = e.currentTarget;
-              const clickedLine = target.value.slice(0, target.selectionStart).split('\n').length;
-              if (activeEditingLine !== null && clickedLine !== activeEditingLine) {
-                updateEditingLine(null);
-              }
-            }}
-            onBlur={() =>
-              setTimeout(() => {
-                setAutocompleteCtx(null);
-                updateEditingLine(null);
-              }, 150)
-            }
-            spellCheck={false}
-            autoCapitalize="none"
-            autoComplete="off"
-            autoCorrect="off"
-            className="absolute inset-0 w-full h-full m-0 p-3.5 font-mono resize-none focus:outline-none focus:ring-0 bg-transparent text-transparent selection:bg-blue-500/30 selection:text-transparent select-text overflow-auto whitespace-pre border-0 box-border"
-            style={{
-              fontSize: `${fontSize}px`,
-              fontFamily:
-                'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
-              lineHeight: '1.6',
-              tabSize: 2,
-              caretColor: editorTheme === 'monokai' ? '#38bdf8' : '#2563eb',
-            }}
-            placeholder={
-              activeTab === 'html'
-                ? '<!-- Nhập mã HTML tại đây... -->'
-                : '/* Nhập quy tắc CSS tại đây... */'
-            }
-          />
-
-          {/* INTELLISENSE AUTOCOMPLETE DROPDOWN POPUP (VS Code / Sublime Style) */}
-          {autocompleteCtx && autocompleteCtx.items.length > 0 && (
-            <div
-              style={{
-                top: `${caretCoords.top}px`,
-                left: `min(${caretCoords.left}px, calc(100% - 190px))`,
-              }}
-              className="absolute z-40 min-w-[165px] max-w-[min(340px,calc(100%-16px))] bg-[#f3f3f3] border border-[#b9b9b9] shadow-xl rounded-[2px] overflow-hidden select-none"
-            >
+            className="absolute z-40 min-w-[165px] max-w-[min(340px,calc(100%-16px))] bg-[#f3f3f3] border border-[#b9b9b9] shadow-xl rounded-[2px] overflow-hidden select-none"
+          >
               <div
                 ref={popupListRef}
                 className="max-h-[264px] overflow-y-auto divide-y-0"
@@ -1053,7 +1107,6 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
               </div>
             </div>
           )}
-        </div>
       </div>
 
       {/* EXPERT ERROR DIAGNOSTICS & GUIDANCE DRAWER (Chuyên gia phát hiện lỗi & hướng dẫn học sinh tự sửa) */}

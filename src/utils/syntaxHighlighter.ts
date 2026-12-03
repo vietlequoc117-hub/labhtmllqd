@@ -1,11 +1,9 @@
-// High-performance HTML & CSS syntax highlighter for high school students
-// Provides visual distinction for:
-// - HTML Tags: Pink/Rose (#f43f5e)
-// - Attributes: Lime Green (#a6e22e / #84cc16)
-// - Attribute Values & Strings: Golden Yellow (#facc15 / #e6db74)
-// - Brackets & Operators: Silver/Gray (#cbd5e1)
-// - Plain Text Content: Crisp White (#f8fafc)
-// - Comments: Muted Slate (#94a3b8)
+// High-performance, character-exact HTML & CSS syntax highlighter for high school students.
+// CRITICAL INVARIANT:
+// 1. Every single character (including spaces, tabs, and newlines) in `code` MUST be emitted
+//    exactly once in the same order so the <pre> highlight layer aligns 1:1 with <textarea>.
+// 2. Spans set ONLY `color` (never font-weight or font-style) so glyph widths and line heights
+//    are 100% identical between <pre> and <textarea> on all operating systems and fonts.
 
 function escapeHtml(text: string): string {
   return text
@@ -14,6 +12,26 @@ function escapeHtml(text: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+// Wraps only the non-whitespace core of `raw` in a color span while preserving leading & trailing
+// whitespace verbatim ONCE (never duplicating pure-whitespace chunks such as "\n  ").
+function wrapTrimmed(raw: string, color: string): string {
+  if (!raw) return '';
+  const startIdx = raw.search(/\S/);
+  if (startIdx === -1) {
+    return escapeHtml(raw);
+  }
+  const trailingMatch = raw.match(/\s*$/);
+  const endIdx = trailingMatch ? raw.length - trailingMatch[0].length : raw.length;
+  const leading = raw.slice(0, startIdx);
+  const core = raw.slice(startIdx, endIdx);
+  const trailing = raw.slice(endIdx);
+  return (
+    escapeHtml(leading) +
+    `<span style="color: ${color};">${escapeHtml(core)}</span>` +
+    escapeHtml(trailing)
+  );
 }
 
 export type EditorTheme = 'monokai' | 'light';
@@ -33,27 +51,27 @@ export interface HighlightColors {
 
 export const THEME_COLORS: Record<EditorTheme, HighlightColors> = {
   monokai: {
-    tag: '#f43f5e', // Vibrant Pink / Rose (as in user screenshot)
-    attribute: '#a3e635', // Vibrant Lime / Green (as in user screenshot)
-    value: '#facc15', // Warm Golden Yellow (as in user screenshot)
-    bracket: '#cbd5e1', // Light Silver / White
-    operator: '#e2e8f0', // Muted Silver
-    text: '#f8fafc', // Crisp White
-    comment: '#94a3b8', // Gray Italic
+    tag: '#f43f5e',
+    attribute: '#a3e635',
+    value: '#facc15',
+    bracket: '#cbd5e1',
+    operator: '#e2e8f0',
+    text: '#f8fafc',
+    comment: '#94a3b8',
     cssSelector: '#f43f5e',
-    cssProperty: '#38bdf8', // Sky Cyan
+    cssProperty: '#38bdf8',
     cssValue: '#facc15',
   },
   light: {
-    tag: '#e11d48', // Deep Rose / Crimson
-    attribute: '#16a34a', // Emerald Green
-    value: '#b45309', // Amber Brown
-    bracket: '#475569', // Slate
+    tag: '#e11d48',
+    attribute: '#16a34a',
+    value: '#b45309',
+    bracket: '#475569',
     operator: '#64748b',
-    text: '#0f172a', // Deep Slate
+    text: '#0f172a',
     comment: '#64748b',
     cssSelector: '#e11d48',
-    cssProperty: '#0284c7', // Ocean Blue
+    cssProperty: '#0284c7',
     cssValue: '#d97706',
   },
 };
@@ -67,22 +85,23 @@ export function highlightHtmlCode(code: string, theme: EditorTheme = 'light'): s
   while (i < len) {
     // 1. HTML Comment <!-- ... -->
     if (code.startsWith('<!--', i)) {
-      const end = code.indexOf('-->', i);
+      const end = code.indexOf('-->', i + 4);
       if (end !== -1) {
         const comment = code.slice(i, end + 3);
-        result += `<span style="color: ${colors.comment}; font-style: italic;">${escapeHtml(comment)}</span>`;
+        result += `<span style="color: ${colors.comment};">${escapeHtml(comment)}</span>`;
         i = end + 3;
         continue;
       } else {
         const comment = code.slice(i);
-        result += `<span style="color: ${colors.comment}; font-style: italic;">${escapeHtml(comment)}</span>`;
+        result += `<span style="color: ${colors.comment};">${escapeHtml(comment)}</span>`;
+        i = len;
         break;
       }
     }
 
-    // 2. Check for <style> tag content for CSS embedding
-    if (/^<style\b[^>]*>/i.test(code.slice(i))) {
-      const match = code.slice(i).match(/^<style\b[^>]*>/i);
+    // 2. <style> tag and embedded CSS content
+    if (code[i] === '<' && /^<style(?:\s[^>]*)?>/i.test(code.slice(i))) {
+      const match = code.slice(i).match(/^<style(?:\s[^>]*)?>/i);
       if (match) {
         const openTag = match[0];
         result += highlightTagBlock(openTag, colors);
@@ -91,8 +110,13 @@ export function highlightHtmlCode(code: string, theme: EditorTheme = 'light'): s
         const closeIndex = code.slice(i).search(/<\/style>/i);
         if (closeIndex !== -1) {
           const cssCode = code.slice(i, i + closeIndex);
-          result += highlightCssCode(cssCode, theme);
+          result += highlightCssCode(cssCode, theme, true);
           i += closeIndex;
+        } else {
+          // Unclosed <style> while typing: highlight remainder as embedded CSS
+          const cssCode = code.slice(i);
+          result += highlightCssCode(cssCode, theme, true);
+          i = len;
         }
         continue;
       }
@@ -100,7 +124,7 @@ export function highlightHtmlCode(code: string, theme: EditorTheme = 'light'): s
 
     // 3. Closing tag </tag>
     if (code.startsWith('</', i)) {
-      const end = code.indexOf('>', i);
+      const end = code.indexOf('>', i + 2);
       const tagContent = end !== -1 ? code.slice(i, end + 1) : code.slice(i);
       result += highlightTagBlock(tagContent, colors);
       i += tagContent.length;
@@ -109,7 +133,7 @@ export function highlightHtmlCode(code: string, theme: EditorTheme = 'light'): s
 
     // 4. Opening or self-closing tag <tag ...>
     if (code[i] === '<') {
-      const end = code.indexOf('>', i);
+      const end = code.indexOf('>', i + 1);
       const tagContent = end !== -1 ? code.slice(i, end + 1) : code.slice(i);
       result += highlightTagBlock(tagContent, colors);
       i += tagContent.length;
@@ -126,15 +150,15 @@ export function highlightHtmlCode(code: string, theme: EditorTheme = 'light'): s
     i = nextTagIndex;
   }
 
-  // Ensure trailing newline is visible in <pre>
-  if (code.endsWith('\n')) {
+  // Reserve height for trailing newline or empty document in <pre> (matches <textarea>)
+  if (code.length === 0 || code.endsWith('\n')) {
     result += ' ';
   }
 
   return result;
 }
 
-// Tokenize a single tag block like <form action='login.php' method='post'> or </form>
+// Tokenize a single tag block like <p style="color: #dc2626;"> or </p>
 function highlightTagBlock(tagBlock: string, colors: HighlightColors): string {
   let out = '';
   let j = 0;
@@ -142,87 +166,78 @@ function highlightTagBlock(tagBlock: string, colors: HighlightColors): string {
 
   // Opening bracket
   if (tagBlock.startsWith('</', j)) {
-    out += `<span style="color: ${colors.bracket}; font-weight: 500;">&lt;/</span>`;
+    out += `<span style="color: ${colors.bracket};">&lt;/</span>`;
     j += 2;
   } else if (tagBlock.startsWith('<', j)) {
-    out += `<span style="color: ${colors.bracket}; font-weight: 500;">&lt;</span>`;
+    out += `<span style="color: ${colors.bracket};">&lt;</span>`;
     j += 1;
   }
 
-  // Check for !DOCTYPE
-  if (tagBlock.slice(j).match(/^!DOCTYPE\s+html/i)) {
-    const docMatch = tagBlock.slice(j).match(/^!DOCTYPE\s+html/i)![0];
-    out += `<span style="color: ${colors.tag}; font-weight: 700;">${escapeHtml(docMatch)}</span>`;
-    j += docMatch.length;
+  // !DOCTYPE or tag name
+  const docMatch = tagBlock.slice(j).match(/^!DOCTYPE\s+html/i);
+  if (docMatch) {
+    out += `<span style="color: ${colors.tag};">${escapeHtml(docMatch[0])}</span>`;
+    j += docMatch[0].length;
   } else {
-    // Tag name (letters, digits, hyphen)
     const tagNameMatch = tagBlock.slice(j).match(/^([a-zA-Z0-9-]+)/);
     if (tagNameMatch) {
       const tagName = tagNameMatch[1];
-      out += `<span style="color: ${colors.tag}; font-weight: 700;">${escapeHtml(tagName)}</span>`;
+      out += `<span style="color: ${colors.tag};">${escapeHtml(tagName)}</span>`;
       j += tagName.length;
     }
   }
 
   // Attributes until > or />
   while (j < len) {
-    // Check for self closing /> or closing >
     if (tagBlock.startsWith('/>', j)) {
-      out += `<span style="color: ${colors.bracket}; font-weight: 500;">/&gt;</span>`;
+      out += `<span style="color: ${colors.bracket};">/&gt;</span>`;
       j += 2;
-      break;
+      continue;
     }
     if (tagBlock[j] === '>') {
-      out += `<span style="color: ${colors.bracket}; font-weight: 500;">&gt;</span>`;
+      out += `<span style="color: ${colors.bracket};">&gt;</span>`;
       j += 1;
-      break;
+      continue;
     }
 
-    // Whitespace
     if (/\s/.test(tagBlock[j])) {
-      out += tagBlock[j];
+      out += escapeHtml(tagBlock[j]);
       j++;
       continue;
     }
 
-    // Attribute name
     const attrMatch = tagBlock.slice(j).match(/^([a-zA-Z0-9_:@.-]+)/);
     if (attrMatch) {
       const attrName = attrMatch[1];
-      out += `<span style="color: ${colors.attribute}; font-weight: 600;">${escapeHtml(attrName)}</span>`;
+      out += `<span style="color: ${colors.attribute};">${escapeHtml(attrName)}</span>`;
       j += attrName.length;
 
-      // Consume whitespace between attr and =
       while (j < len && /\s/.test(tagBlock[j])) {
-        out += tagBlock[j];
+        out += escapeHtml(tagBlock[j]);
         j++;
       }
 
-      // Check for =
-      if (tagBlock[j] === '=') {
-        out += `<span style="color: ${colors.operator}; font-weight: bold;">=</span>`;
+      if (j < len && tagBlock[j] === '=') {
+        out += `<span style="color: ${colors.operator};">=</span>`;
         j++;
 
-        // Consume whitespace between = and value
         while (j < len && /\s/.test(tagBlock[j])) {
-          out += tagBlock[j];
+          out += escapeHtml(tagBlock[j]);
           j++;
         }
 
-        // Value: either quoted '...', "...", or unquoted like size=4
-        if (tagBlock[j] === '"' || tagBlock[j] === "'") {
+        if (j < len && (tagBlock[j] === '"' || tagBlock[j] === "'")) {
           const quote = tagBlock[j];
           let endQuote = tagBlock.indexOf(quote, j + 1);
           if (endQuote === -1) endQuote = len - 1;
           const quotedVal = tagBlock.slice(j, endQuote + 1);
-          out += `<span style="color: ${colors.value}; font-weight: 500;">${escapeHtml(quotedVal)}</span>`;
+          out += `<span style="color: ${colors.value};">${escapeHtml(quotedVal)}</span>`;
           j = endQuote + 1;
-        } else {
-          // Unquoted value (e.g. size=4 or border=1)
+        } else if (j < len) {
           const unquotedMatch = tagBlock.slice(j).match(/^([^>\s/]+)/);
           if (unquotedMatch) {
             const val = unquotedMatch[1];
-            out += `<span style="color: ${colors.value}; font-weight: 500;">${escapeHtml(val)}</span>`;
+            out += `<span style="color: ${colors.value};">${escapeHtml(val)}</span>`;
             j += val.length;
           }
         }
@@ -230,7 +245,6 @@ function highlightTagBlock(tagBlock: string, colors: HighlightColors): string {
       continue;
     }
 
-    // Fallback char
     out += escapeHtml(tagBlock[j]);
     j++;
   }
@@ -238,7 +252,11 @@ function highlightTagBlock(tagBlock: string, colors: HighlightColors): string {
   return out;
 }
 
-export function highlightCssCode(code: string, theme: EditorTheme = 'light'): string {
+export function highlightCssCode(
+  code: string,
+  theme: EditorTheme = 'light',
+  isEmbedded: boolean = false
+): string {
   const colors = THEME_COLORS[theme];
   let result = '';
   let i = 0;
@@ -248,22 +266,23 @@ export function highlightCssCode(code: string, theme: EditorTheme = 'light'): st
   while (i < len) {
     // 1. CSS Comment /* ... */
     if (code.startsWith('/*', i)) {
-      const end = code.indexOf('*/', i);
+      const end = code.indexOf('*/', i + 2);
       if (end !== -1) {
         const comment = code.slice(i, end + 2);
-        result += `<span style="color: ${colors.comment}; font-style: italic;">${escapeHtml(comment)}</span>`;
+        result += `<span style="color: ${colors.comment};">${escapeHtml(comment)}</span>`;
         i = end + 2;
         continue;
       } else {
         const comment = code.slice(i);
-        result += `<span style="color: ${colors.comment}; font-style: italic;">${escapeHtml(comment)}</span>`;
+        result += `<span style="color: ${colors.comment};">${escapeHtml(comment)}</span>`;
+        i = len;
         break;
       }
     }
 
     // 2. Block open {
     if (code[i] === '{') {
-      result += `<span style="color: ${colors.bracket}; font-weight: bold;">{</span>`;
+      result += `<span style="color: ${colors.bracket};">{</span>`;
       inBlock = true;
       i++;
       continue;
@@ -271,7 +290,7 @@ export function highlightCssCode(code: string, theme: EditorTheme = 'light'): st
 
     // 3. Block close }
     if (code[i] === '}') {
-      result += `<span style="color: ${colors.bracket}; font-weight: bold;">}</span>`;
+      result += `<span style="color: ${colors.bracket};">}</span>`;
       inBlock = false;
       i++;
       continue;
@@ -279,68 +298,76 @@ export function highlightCssCode(code: string, theme: EditorTheme = 'light'): st
 
     // 4. Inside declaration block { ... }
     if (inBlock) {
-      // Whitespace
       if (/\s/.test(code[i])) {
-        result += code[i];
+        result += escapeHtml(code[i]);
         i++;
         continue;
       }
 
-      // Semicolon
       if (code[i] === ';') {
         result += `<span style="color: ${colors.operator};">;</span>`;
         i++;
         continue;
       }
 
-      // Property name before :
+      // Stop before any comment, colon, semicolon, or closing brace
+      const commentIdx = code.indexOf('/*', i);
       const colonIdx = code.indexOf(':', i);
       const semiIdx = code.indexOf(';', i);
       const braceIdx = code.indexOf('}', i);
 
-      if (colonIdx !== -1 && (semiIdx === -1 || colonIdx < semiIdx) && (braceIdx === -1 || colonIdx < braceIdx)) {
+      const hasColonFirst =
+        colonIdx !== -1 &&
+        (commentIdx === -1 || colonIdx < commentIdx) &&
+        (semiIdx === -1 || colonIdx < semiIdx) &&
+        (braceIdx === -1 || colonIdx < braceIdx);
+
+      if (hasColonFirst) {
         const rawProp = code.slice(i, colonIdx);
-        const leading = rawProp.match(/^\s*/)?.[0] || '';
-        const trailing = rawProp.match(/\s*$/)?.[0] || '';
-        const propName = rawProp.trim();
-        result += leading + `<span style="color: ${colors.cssProperty}; font-weight: 600;">${escapeHtml(propName)}</span>` + trailing;
-        result += `<span style="color: ${colors.operator}; font-weight: bold;">:</span>`;
+        result += wrapTrimmed(rawProp, colors.cssProperty);
+        result += `<span style="color: ${colors.operator};">:</span>`;
         i = colonIdx + 1;
 
-        // Consume until ; or }
+        // Value runs up to next ';', '}', or '/*'
         let valEnd = len;
-        if (semiIdx !== -1) valEnd = Math.min(valEnd, semiIdx);
-        if (braceIdx !== -1) valEnd = Math.min(valEnd, braceIdx);
+        const nextSemi = code.indexOf(';', i);
+        const nextBrace = code.indexOf('}', i);
+        const nextComment = code.indexOf('/*', i);
+        if (nextSemi !== -1) valEnd = Math.min(valEnd, nextSemi);
+        if (nextBrace !== -1) valEnd = Math.min(valEnd, nextBrace);
+        if (nextComment !== -1) valEnd = Math.min(valEnd, nextComment);
 
         const rawVal = code.slice(i, valEnd);
-        const valLeading = rawVal.match(/^\s*/)?.[0] || '';
-        const valTrailing = rawVal.match(/\s*$/)?.[0] || '';
-        const valCore = rawVal.trim();
-        result += valLeading + `<span style="color: ${colors.cssValue}; font-weight: 500;">${escapeHtml(valCore)}</span>` + valTrailing;
+        result += wrapTrimmed(rawVal, colors.cssValue);
         i = valEnd;
         continue;
       }
-    }
 
-    // 5. Outside declaration block: Selector
-    if (!inBlock) {
-      let nextBrace = code.indexOf('{', i);
-      if (nextBrace === -1) nextBrace = len;
-      const rawSelector = code.slice(i, nextBrace);
-      const leading = rawSelector.match(/^\s*/)?.[0] || '';
-      const trailing = rawSelector.match(/\s*$/)?.[0] || '';
-      const selector = rawSelector.trim();
-      result += leading + `<span style="color: ${colors.cssSelector}; font-weight: 700;">${escapeHtml(selector)}</span>` + trailing;
-      i = nextBrace;
+      // Partial declaration without colon yet
+      result += escapeHtml(code[i]);
+      i++;
       continue;
     }
 
-    // Fallback char
+    // 5. Outside declaration block: Selector (stop before '{' or '/*')
+    let nextStop = len;
+    const nextBrace = code.indexOf('{', i);
+    const nextComment = code.indexOf('/*', i);
+    if (nextBrace !== -1) nextStop = Math.min(nextStop, nextBrace);
+    if (nextComment !== -1) nextStop = Math.min(nextStop, nextComment);
+
+    if (nextStop > i) {
+      const rawSelector = code.slice(i, nextStop);
+      result += wrapTrimmed(rawSelector, colors.cssSelector);
+      i = nextStop;
+      continue;
+    }
+
     result += escapeHtml(code[i]);
     i++;
   }
 
-  if (code.endsWith('\n')) {
+  if (!isEmbedded && (code.length === 0 || code.endsWith('\n'))) {
     result += ' ';
   }
 
