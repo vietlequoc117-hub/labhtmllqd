@@ -992,9 +992,9 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
           <div
             style={{
               top: `${caretCoords.top}px`,
-              left: `min(${caretCoords.left}px, calc(100% - 190px))`,
+              left: `min(${caretCoords.left}px, calc(100% - 220px))`,
             }}
-            className="absolute z-40 min-w-[165px] max-w-[min(340px,calc(100%-16px))] bg-[#f3f3f3] border border-[#b9b9b9] shadow-xl rounded-[2px] overflow-hidden select-none"
+            className="absolute z-40 min-w-[210px] max-w-[min(390px,calc(100%-16px))] bg-[#f3f3f3] border border-[#b9b9b9] shadow-xl rounded-[2px] overflow-hidden select-none"
           >
               <div
                 ref={popupListRef}
@@ -1019,14 +1019,14 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                         applyCompletion(item);
                       }}
                       onMouseEnter={() => setSelectedIndex(idx)}
-                      className={`h-[22px] px-2 flex items-center justify-between gap-4 cursor-pointer font-mono text-[13px] leading-none ${
+                      className={`h-[24px] px-2 flex items-center justify-between gap-3 cursor-pointer font-mono text-[13px] leading-none ${
                         isSelected
                           ? 'bg-[#0066cc] text-white'
                           : 'bg-[#f3f3f3] hover:bg-[#e4e6f1] text-[#1e1e1e]'
                       }`}
                     >
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        {/* Icon: Wrench (🔧) or Snippet Box (▢ with dotted bottom) matching screenshot */}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {/* Icon: Wrench (🔧) or Snippet Box (▢ with dotted bottom) */}
                         {isWrench ? (
                           <svg
                             viewBox="0 0 16 16"
@@ -1047,13 +1047,11 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                             className="w-3.5 h-3.5 shrink-0"
                             fill="none"
                           >
-                            {/* Top, left, right solid border */}
                             <path
                               d="M2.5 12V2.5h11V12"
                               stroke={isSelected ? '#ffffff' : '#6b6b6b'}
                               strokeWidth="1.2"
                             />
-                            {/* Bottom dotted border */}
                             <line
                               x1="2.5"
                               y1="13.5"
@@ -1066,8 +1064,8 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                           </svg>
                         )}
 
-                        {/* Label with bold blue prefix highlight */}
-                        <span className="truncate tracking-tight">
+                        {/* Label with bold prefix highlight */}
+                        <span className="tracking-tight whitespace-nowrap">
                           {hasPrefixMatch ? (
                             <>
                               <span
@@ -1089,17 +1087,13 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
                         </span>
                       </div>
 
-                      {/* Subtle right-side preview hint */}
+                      {/* Vietnamese explanation right beside the tag / attribute / CSS property */}
                       <span
-                        className={`text-[10px] truncate max-w-[145px] ${
-                          isSelected ? 'text-blue-100' : 'text-slate-400'
+                        className={`font-sans text-[11px] truncate max-w-[220px] ${
+                          isSelected ? 'text-blue-50' : 'text-slate-500'
                         }`}
                       >
-                        {item.kind === 'id-snippet'
-                          ? `<${item.tagName} id="">`
-                          : item.kind === 'class-snippet'
-                          ? `<${item.tagName} class="">`
-                          : item.detail.split('—')[0].trim()}
+                        {item.detail}
                       </span>
                     </div>
                   );
